@@ -36,10 +36,14 @@
 #define CGROUP_WEIGHT_DFL		100
 #define CGROUP_WEIGHT_MAX		10000
 
+/* walk only threadgroup leaders */
+#define CSS_TASK_ITER_PROCS            (1U << 0)
+
 /* a css_task_iter should be treated as an opaque object */
 struct css_task_iter {
 	struct cgroup_subsys		*ss;
-
+	unsigned int                    flags;
+	
 	struct list_head		*cset_pos;
 	struct list_head		*cset_head;
 
@@ -47,6 +51,7 @@ struct css_task_iter {
 	struct list_head		*tasks_head;
 	struct list_head		*mg_tasks_head;
 
+	struct list_head                *cur_tasks_head;
 	struct css_set			*cur_cset;
 	struct task_struct		*cur_task;
 	struct list_head		iters_node;	/* css_set->task_iters */
@@ -131,7 +136,7 @@ struct task_struct *cgroup_taskset_first(struct cgroup_taskset *tset,
 struct task_struct *cgroup_taskset_next(struct cgroup_taskset *tset,
 					struct cgroup_subsys_state **dst_cssp);
 
-void css_task_iter_start(struct cgroup_subsys_state *css,
+void css_task_iter_start(struct cgroup_subsys_state *css, unsigned int flags,
 			 struct css_task_iter *it);
 struct task_struct *css_task_iter_next(struct css_task_iter *it);
 void css_task_iter_end(struct css_task_iter *it);
@@ -787,5 +792,48 @@ static inline void put_cgroup_ns(struct cgroup_namespace *ns)
 	if (ns && atomic_dec_and_test(&ns->count))
 		free_cgroup_ns(ns);
 }
+
+#ifdef CONFIG_CGROUPS
+
+void cgroup_enter_frozen(void);
+void cgroup_leave_frozen(bool always_leave);
+void cgroup_update_frozen(struct cgroup *cgrp);
+void cgroup_freeze(struct cgroup *cgrp, bool freeze);
+void cgroup_freezer_migrate_task(struct task_struct *task, struct cgroup *src,
+                                struct cgroup *dst);
+void cgroup_freezer_frozen_exit(struct task_struct *task);
+static inline bool cgroup_task_freeze(struct task_struct *task)
+{
+        bool ret;
+
+        if (task->flags & PF_KTHREAD)
+                return false;
+
+        rcu_read_lock();
+        ret = test_bit(CGRP_FREEZE, &task_dfl_cgroup(task)->flags);
+        rcu_read_unlock();
+
+        return ret;
+}
+
+static inline bool cgroup_task_frozen(struct task_struct *task)
+{
+        return task->frozen;
+}
+
+#else /* !CONFIG_CGROUPS */
+
+static inline void cgroup_enter_frozen(void) { }
+static inline void cgroup_leave_frozen(bool always_leave) { }
+static inline bool cgroup_task_freeze(struct task_struct *task)
+{
+        return false;
+}
+static inline bool cgroup_task_frozen(struct task_struct *task)
+{
+        return false;
+}
+
+#endif /* !CONFIG_CGROUPS */
 
 #endif /* _LINUX_CGROUP_H */
